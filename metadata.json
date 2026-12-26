@@ -1,0 +1,6 @@
+{
+  "name": "Infinite Horizons",
+  "description": "3D open-world driving game with dynamic biomes, weather, Google Maps street drive, garage customization, and real-time multiplayer convoys.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

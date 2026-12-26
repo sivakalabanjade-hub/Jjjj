@@ -1,0 +1,84 @@
+{
+  "entities": {
+    "ConvoyRoom": {
+      "title": "Convoy Room",
+      "description": "Multiplayer convoy lobby coordinating biome, mode, real-world map target, and member list.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "description": "6-character uppercase room code." },
+        "name": { "type": "string", "description": "Display name of the convoy drive." },
+        "hostUid": { "type": "string", "description": "Immutable Firebase Auth UID of the convoy host." },
+        "biomeId": { "type": "string", "description": "Active biome enum name." },
+        "modeId": { "type": "string", "description": "Active game mode enum name." },
+        "cityName": { "type": "string", "description": "Selected real-world city label if Maps mode is active." },
+        "targetLat": { "type": "number", "description": "Latitude of convoy target (-90 to 90)." },
+        "targetLng": { "type": "number", "description": "Longitude of convoy target (-180 to 180)." },
+        "waypointX": { "type": "number", "description": "Shared 3D world waypoint X coordinate." },
+        "waypointZ": { "type": "number", "description": "Shared 3D world waypoint Z coordinate." },
+        "memberUids": { "type": "array", "description": "Bounded list (max 16) of joined member UIDs." },
+        "maxPlayers": { "type": "integer", "description": "Maximum convoy size (2 to 16)." },
+        "publicRoom": { "type": "boolean", "description": "True if listed publicly in the convoy lobby browser." },
+        "active": { "type": "boolean", "description": "False once the host closes the convoy (terminal state)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["roomCode", "name", "hostUid", "biomeId", "modeId", "cityName", "targetLat", "targetLng", "waypointX", "waypointZ", "memberUids", "maxPlayers", "publicRoom", "active", "createdAt", "updatedAt"]
+    },
+    "PlayerPresence": {
+      "title": "Player Presence",
+      "description": "Real-time vehicle telemetry and customization state for a convoy member.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID matching document ID." },
+        "roomId": { "type": "string", "description": "Parent convoy room ID." },
+        "displayName": { "type": "string", "description": "Driver nickname shown above vehicle." },
+        "vehicleId": { "type": "string", "description": "Selected VehicleType enum name." },
+        "paintHex": { "type": "integer", "description": "ARGB integer body paint color." },
+        "posX": { "type": "number", "description": "World X position in meters." },
+        "posY": { "type": "number", "description": "World Y position in meters." },
+        "posZ": { "type": "number", "description": "World Z position in meters." },
+        "lat": { "type": "number", "description": "Real-world map latitude." },
+        "lng": { "type": "number", "description": "Real-world map longitude." },
+        "yaw": { "type": "number", "description": "Heading angle in radians." },
+        "pitch": { "type": "number", "description": "Chassis pitch angle in radians." },
+        "roll": { "type": "number", "description": "Chassis roll angle in radians." },
+        "speedKmh": { "type": "number", "description": "Current speed in km/h." },
+        "headlightsOn": { "type": "boolean", "description": "Whether vehicle headlights are active." },
+        "onFoot": { "type": "boolean", "description": "Whether driver is walking outside the car." },
+        "hornPulseAt": { "type": "integer", "description": "Epoch millis of latest horn pulse trigger." },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs from parent convoy for flat list evaluation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "roomId", "displayName", "vehicleId", "paintHex", "posX", "posY", "posZ", "lat", "lng", "yaw", "pitch", "roll", "speedKmh", "headlightsOn", "onFoot", "hornPulseAt", "memberUids", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "Convoy Chat Message",
+      "description": "Immutable chat message or quick convoy ping inside a convoy room.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "description": "Parent convoy room ID." },
+        "userId": { "type": "string", "description": "Sender Firebase Auth UID." },
+        "senderName": { "type": "string", "description": "Sender display name." },
+        "text": { "type": "string", "description": "Message text (1 to 240 characters)." },
+        "messageType": { "type": "string", "enum": ["CHAT", "PING_REGROUP", "PING_FUEL", "PING_RACE", "SYSTEM"], "description": "Message category." },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs from parent convoy for flat list evaluation." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["roomId", "userId", "senderName", "text", "messageType", "memberUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/convoys/{roomId}": {
+      "schema": { "$ref": "#/entities/ConvoyRoom" },
+      "description": "Active and closed convoy lobbies."
+    },
+    "/convoys/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerPresence" },
+      "description": "Live vehicle poses for convoy members."
+    },
+    "/convoys/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Live chat and convoy ping feed."
+    }
+  }
+}

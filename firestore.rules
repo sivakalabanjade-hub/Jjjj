@@ -1,0 +1,223 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMemberList(members) {
+      return members is list &&
+             members.size() >= 1 &&
+             members.size() <= 16 &&
+             members[0] is string;
+    }
+
+    function isValidConvoy(data) {
+      return data.roomCode is string && data.roomCode.size() >= 4 && data.roomCode.size() <= 12 &&
+             data.roomCode.matches('^[A-Z0-9]+$') &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.biomeId is string && data.biomeId.size() >= 1 && data.biomeId.size() <= 32 &&
+             data.modeId is string && data.modeId.size() >= 1 && data.modeId.size() <= 32 &&
+             data.cityName is string && data.cityName.size() <= 64 &&
+             data.targetLat is number && data.targetLat >= -90 && data.targetLat <= 90 &&
+             data.targetLng is number && data.targetLng >= -180 && data.targetLng <= 180 &&
+             data.waypointX is number &&
+             data.waypointZ is number &&
+             isValidMemberList(data.memberUids) &&
+             data.hostUid in data.memberUids &&
+             data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 16 &&
+             data.memberUids.size() <= data.maxPlayers &&
+             data.publicRoom is bool &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPresence(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.roomId is string && isValidId(data.roomId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32 &&
+             data.vehicleId is string && data.vehicleId.size() >= 1 && data.vehicleId.size() <= 32 &&
+             data.paintHex is int &&
+             data.posX is number && data.posX >= -1000000 && data.posX <= 1000000 &&
+             data.posY is number && data.posY >= -2000 && data.posY <= 20000 &&
+             data.posZ is number && data.posZ >= -1000000 && data.posZ <= 1000000 &&
+             data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+             data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+             data.yaw is number &&
+             data.pitch is number &&
+             data.roll is number &&
+             data.speedKmh is number && data.speedKmh >= -120 && data.speedKmh <= 600 &&
+             data.headlightsOn is bool &&
+             data.onFoot is bool &&
+             data.hornPulseAt is int && data.hornPulseAt >= 0 &&
+             isValidMemberList(data.memberUids) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMessage(data) {
+      return data.roomId is string && isValidId(data.roomId) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 32 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 240 &&
+             data.messageType is string &&
+             data.messageType in ['CHAT', 'PING_REGROUP', 'PING_FUEL', 'PING_RACE', 'SYSTEM'] &&
+             isValidMemberList(data.memberUids) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // Convoy rooms
+    match /convoys/{roomId} {
+      // Single-room lookup by code is allowed for signed-in users (no PII stored on room doc).
+      allow get: if isSignedIn() && isValidId(roomId);
+      // List queries MUST filter publicRoom == true OR memberUids array-contains request.auth.uid.
+      allow list: if isSignedIn() && (
+        existing().publicRoom == true ||
+        request.auth.uid in existing().memberUids
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       incoming().keys().hasAll([
+                         'roomCode', 'name', 'hostUid', 'biomeId', 'modeId', 'cityName',
+                         'targetLat', 'targetLng', 'waypointX', 'waypointZ',
+                         'memberUids', 'maxPlayers', 'publicRoom', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'roomCode', 'name', 'hostUid', 'biomeId', 'modeId', 'cityName',
+                         'targetLat', 'targetLng', 'waypointX', 'waypointZ',
+                         'memberUids', 'maxPlayers', 'publicRoom', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().active == true &&
+                       isValidConvoy(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       isValidConvoy(incoming()) &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().maxPlayers == existing().maxPlayers &&
+                       existing().active == true && (
+                         // Action 1: Join active convoy
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+                         ) ||
+                         // Action 2: Leave convoy (non-host)
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           request.auth.uid != existing().hostUid &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           existing().memberUids.hasAll(incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+                         ) ||
+                         // Action 3: Host updates convoy settings / waypoint / closes room
+                         (
+                           request.auth.uid == existing().hostUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'biomeId', 'modeId', 'cityName',
+                             'targetLat', 'targetLng', 'waypointX', 'waypointZ',
+                             'publicRoom', 'active', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && existing().hostUid == request.auth.uid;
+
+      // Live player presence poses inside a convoy
+      match /players/{playerId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(playerId) &&
+                      (request.auth.uid == playerId || request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(playerId) &&
+                         playerId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'roomId', 'displayName', 'vehicleId', 'paintHex',
+                           'posX', 'posY', 'posZ', 'lat', 'lng', 'yaw', 'pitch', 'roll',
+                           'speedKmh', 'headlightsOn', 'onFoot', 'hornPulseAt', 'memberUids', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'roomId', 'displayName', 'vehicleId', 'paintHex',
+                           'posX', 'posY', 'posZ', 'lat', 'lng', 'yaw', 'pitch', 'roll',
+                           'speedKmh', 'headlightsOn', 'onFoot', 'hornPulseAt', 'memberUids', 'updatedAt'
+                         ]) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().roomId == roomId &&
+                         request.auth.uid in incoming().memberUids &&
+                         isValidPresence(incoming()) &&
+                         exists(/databases/$(database)/documents/convoys/$(roomId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/convoys/$(roomId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(playerId) &&
+                         playerId == request.auth.uid &&
+                         isValidPresence(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().roomId == existing().roomId &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'vehicleId', 'paintHex',
+                           'posX', 'posY', 'posZ', 'lat', 'lng', 'yaw', 'pitch', 'roll',
+                           'speedKmh', 'headlightsOn', 'onFoot', 'hornPulseAt', 'memberUids', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(playerId) && playerId == request.auth.uid;
+      }
+
+      // Immutable chat messages & quick pings inside a convoy
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(messageId) &&
+                      request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll([
+                           'roomId', 'userId', 'senderName', 'text', 'messageType', 'memberUids', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'roomId', 'userId', 'senderName', 'text', 'messageType', 'memberUids', 'createdAt'
+                         ]) &&
+                         incoming().roomId == roomId &&
+                         incoming().userId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         isValidMessage(incoming()) &&
+                         exists(/databases/$(database)/documents/convoys/$(roomId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/convoys/$(roomId)).data.memberUids;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(messageId) && existing().userId == request.auth.uid;
+      }
+    }
+  }
+}
